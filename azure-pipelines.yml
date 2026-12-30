@@ -74,9 +74,23 @@ stages:
           --output $(Build.ArtifactStagingDirectory)\ODataCLINupkg
           --verbosity normal
 
+    - task: PowerShell@2
+      displayName: 'Locate Visual Studio Test runner'
+      inputs:
+        targetType: 'inline'
+        script: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products '*' -find 'Common7\IDE\CommonExtensions\Microsoft\TestWindow\vstest.console.exe'
+          if ($LASTEXITCODE -ne 0 -or -not $vstest -or -not (Test-Path -LiteralPath $vstest -PathType Leaf)) {
+            throw 'Visual Studio Test runner was not found on the build agent.'
+          }
+          Write-Host "##vso[task.setvariable variable=vstestConsolePath]$vstest"
+
     - task: VSTest@2
       displayName: 'Unit Tests (ODataConnectedService.Tests)'
       inputs:
+        vstestLocationMethod: 'location'
+        vstestLocation: '$(vstestConsolePath)'
         testSelector: 'testAssemblies'
         testAssemblyVer2: '$(testBinPath)\$(testDll)'
         platform: '$(buildPlatform)'
