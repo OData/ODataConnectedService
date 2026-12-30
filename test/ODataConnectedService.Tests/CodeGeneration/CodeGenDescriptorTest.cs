@@ -241,6 +241,88 @@ namespace Microsoft.OData.ConnectedService.Tests.CodeGeneration
         }
 
         [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task AddGeneratedClientCode_LogsGenerationAndInsertionSeparatelyAsync(bool multipleFiles)
+        {
+            var serviceConfig = new ServiceConfigurationV4 { ServiceName = "TimingService", GeneratedFileNamePrefix = "Reference", GenerateMultipleFiles = multipleFiles, OpenGeneratedFilesInIDE = multipleFiles };
+            var generator = new Mock<ODataT4CodeGenerator>();
+            bool generationCompleted = false;
+            generator.Setup(g => g.TransformTextAsync()).Returns(async () =>
+            {
+                await Task.Yield();
+                generationCompleted = true;
+                return "Generated code";
+            });
+            var template = new StringBuilder();
+            var manager = new ODataT4CodeGenerator.FilesManager(template);
+            generator.Object.MultipleFilesManager = manager;
+            manager.StartNewFile(Guid.NewGuid().ToString("N") + ".cs", false);
+            template.Append("Generated type");
+            manager.EndBlock();
+
+            var sourceFiles = new HashSet<string>();
+            int addedFiles = 0;
+            bool generationLogged = false;
+            bool insertionLogged = false;
+            var fileHandler = new Mock<IFileHandler>();
+            fileHandler.Setup(h => h.AddFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ODataFileOptions>())).Returns(async (string source, string target, ODataFileOptions options) =>
+            {
+                sourceFiles.Add(source);
+                if (target.EndsWith(".cs", StringComparison.Ordinal))
+                {
+                    Assert.IsTrue(generationLogged);
+                    Assert.IsFalse(insertionLogged);
+                }
+                await Task.Yield();
+                addedFiles++;
+                return target;
+            });
+            fileHandler.Setup(h => h.SetFileAsEmbeddedResourceAsync(It.IsAny<string>())).Returns(Task.CompletedTask);
+            var logger = new Mock<IMessageLogger>();
+            logger.Setup(l => l.WriteMessageAsync(It.IsAny<LogMessageCategory>(), It.IsAny<string>(), It.IsAny<object[]>())).Callback<LogMessageCategory, string, object[]>((category, message, args) =>
+            {
+                if (message.StartsWith("Client proxy generation (", StringComparison.Ordinal))
+                {
+                    Assert.IsTrue(generationCompleted);
+                    Assert.AreEqual(1, addedFiles);
+                    Assert.IsTrue((double)args[0] >= 0);
+                    Assert.AreEqual(multipleFiles, args[1]);
+                    generationLogged = true;
+                }
+                else if (message.StartsWith("Generated proxy file insertion (", StringComparison.Ordinal))
+                {
+                    Assert.IsTrue(generationLogged);
+                    Assert.AreEqual(multipleFiles ? 3 : 2, addedFiles);
+                    Assert.IsTrue((double)args[0] >= 0);
+                    Assert.AreEqual(multipleFiles, args[1]);
+                    insertionLogged = true;
+                }
+            }).Returns(Task.CompletedTask);
+            var descriptor = new V4CodeGenDescriptor(fileHandler.Object, logger.Object, Mock.Of<IPackageInstaller>(), new TestODataT4CodeGeneratorFactory(generator.Object));
+
+            try
+            {
+                await manager.GenerateFilesAsync(multipleFiles).ConfigureAwait(false);
+                await descriptor.AddGeneratedClientCodeAsync("http://service/$metadata", TestProjectRootPath, LanguageOption.GenerateCSharpCode, serviceConfig).ConfigureAwait(false);
+
+                Assert.IsTrue(generationLogged);
+                Assert.IsTrue(insertionLogged);
+            }
+            finally
+            {
+                foreach (string source in sourceFiles)
+                {
+                    File.Delete(source);
+                }
+                if (multipleFiles)
+                {
+                    File.Delete(manager.files[0].TemporaryFilePath);
+                }
+            }
+        }
+
+        [DataTestMethod]
         [DataRow("")]
         [DataRow(" ")]
         [DataRow(".")]

@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -202,25 +203,33 @@ namespace Microsoft.OData.CodeGen.CodeGeneration
             t4CodeGenerator.MetadataFilePath = metadataFile;
             t4CodeGenerator.MetadataFileRelativePath = csdlFileName;
 
+            var generationTimer = Stopwatch.StartNew();
             using (StreamWriter writer = File.CreateText(tempFile))
             {
                 await writer.WriteAsync(await t4CodeGenerator.TransformTextAsync());
                 await writer.FlushAsync();
-                if (t4CodeGenerator.Errors != null && t4CodeGenerator.Errors.Count > 0)
+            }
+            generationTimer.Stop();
+
+            if (t4CodeGenerator.Errors != null && t4CodeGenerator.Errors.Count > 0)
+            {
+                foreach (var err in t4CodeGenerator.Errors)
                 {
-                    foreach (var err in t4CodeGenerator.Errors)
-                    {
-                        await MessageLogger.WriteMessageAsync(LogMessageCategory.Warning, err.ToString());
-                    }
+                    await MessageLogger.WriteMessageAsync(LogMessageCategory.Warning, err.ToString());
                 }
             }
 
+            await MessageLogger.WriteMessageAsync(LogMessageCategory.Information, "Client proxy generation (including metadata processing and temporary-file writing) took {0:F1} ms. GenerateMultipleFiles={1}.", generationTimer.Elapsed.TotalMilliseconds, serviceConfiguration.GenerateMultipleFiles);
+
             var outputFile = Path.Combine(referenceFolder, $"{this.GeneratedFileNamePrefix(serviceConfiguration.GeneratedFileNamePrefix)}{(languageOption == LanguageOption.GenerateCSharpCode ? ".cs" : ".vb")}");
+            var insertionTimer = Stopwatch.StartNew();
             await FileHandler.AddFileAsync(tempFile, outputFile, new ODataFileOptions { SuppressOverwritePrompt = true });
             if (t4CodeGenerator.MultipleFilesManager != null)
             {
                await t4CodeGenerator.MultipleFilesManager?.CopyGeneratedFilesAsync(serviceConfiguration.GenerateMultipleFiles, FileHandler, MessageLogger, referenceFolder, true, serviceConfiguration.OpenGeneratedFilesInIDE);
             }
+            insertionTimer.Stop();
+            await MessageLogger.WriteMessageAsync(LogMessageCategory.Information, "Generated proxy file insertion (including per-file logging) took {0:F1} ms. OpenGeneratedFilesInIDE={1}.", insertionTimer.Elapsed.TotalMilliseconds, serviceConfiguration.OpenGeneratedFilesInIDE);
             await MessageLogger.WriteMessageAsync(LogMessageCategory.Information, "Client Proxy for OData V4 was generated.");
         }
     }
