@@ -84,13 +84,14 @@ stages:
           if ($LASTEXITCODE -ne 0 -or -not $vstest -or -not (Test-Path -LiteralPath $vstest -PathType Leaf)) {
             throw 'Visual Studio Test runner was not found on the build agent.'
           }
-          Write-Host "##vso[task.setvariable variable=vstestConsolePath]$vstest"
+          # Avoid overriding MSBuild's VSTestConsolePath property in subsequent tasks.
+          Write-Host "##vso[task.setvariable variable=connectedServiceVstestPath]$vstest"
 
     - task: VSTest@2
       displayName: 'Unit Tests (ODataConnectedService.Tests)'
       inputs:
         vstestLocationMethod: 'location'
-        vstestLocation: '$(vstestConsolePath)'
+        vstestLocation: '$(connectedServiceVstestPath)'
         testSelector: 'testAssemblies'
         testAssemblyVer2: '$(testBinPath)\$(testDll)'
         platform: '$(buildPlatform)'
