@@ -15,7 +15,10 @@ using Microsoft.OData.CodeGen;
 using Microsoft.OData.CodeGen.CodeGeneration;
 using Microsoft.OData.CodeGen.Models;
 using Microsoft.OData.ConnectedService.Common;
+using Microsoft.OData.ConnectedService.Threading;
+using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.ConnectedServices;
+using Microsoft.VisualStudio.Shell.Interop;
 using ODataConnectedService.Shared;
 
 namespace Microsoft.OData.ConnectedService
@@ -109,8 +112,53 @@ namespace Microsoft.OData.ConnectedService
 
             BaseCodeGenDescriptor codeGenDescriptor = codeGenDescriptorFactory.Create(edmxVersion, new ConnectedServiceFileHandler(context, project, vsThreadHelper), new ConnectedServiceMessageLogger(context), new ConnectedServicePackageInstaller(context, project, new ConnectedServiceMessageLogger(context)));
             await codeGenDescriptor.AddNugetPackagesAsync().ConfigureAwait(false);
-            await codeGenDescriptor.AddGeneratedClientCodeAsync(metadataUri, outputDirectory, (Microsoft.OData.CodeGen.Common.LanguageOption)languageOption, ((ODataConnectedServiceInstance)context.ServiceInstance).ServiceConfig).ConfigureAwait(false);
+            var serviceConfiguration = ((ODataConnectedServiceInstance)context.ServiceInstance).ServiceConfig;
+            await RunInProjectBatchAsync(serviceConfiguration.GenerateMultipleFiles ? context.ProjectHierarchy : null, vsThreadHelper, () => codeGenDescriptor.AddGeneratedClientCodeAsync(metadataUri, outputDirectory, (Microsoft.OData.CodeGen.Common.LanguageOption)languageOption, serviceConfiguration)).ConfigureAwait(false);
             return codeGenDescriptor;
+        }
+
+        internal static async Task RunInProjectBatchAsync(IVsHierarchy hierarchy, IThreadHelper threadHelper, Func<Task> action)
+        {
+            if (hierarchy == null)
+            {
+                await action().ConfigureAwait(false);
+                return;
+            }
+
+            var buildSystem = await threadHelper.RunInUiThreadAsync(() =>
+            {
+                var projectBuildSystem = hierarchy as IVsProjectBuildSystem;
+                if (projectBuildSystem != null)
+                {
+                    ErrorHandler.ThrowOnFailure(projectBuildSystem.StartBatchEdit());
+                }
+                return projectBuildSystem;
+            }).ConfigureAwait(false);
+
+            Exception generationException = null;
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                generationException = exception;
+                throw;
+            }
+            finally
+            {
+                if (buildSystem != null)
+                {
+                    try
+                    {
+                        ErrorHandler.ThrowOnFailure(await threadHelper.RunInUiThreadAsync(buildSystem.EndBatchEdit).ConfigureAwait(false));
+                    }
+                    catch (Exception cleanupException) when (generationException != null)
+                    {
+                        throw new AggregateException(generationException, cleanupException);
+                    }
+                }
+            }
         }
     }
 }
