@@ -78,6 +78,34 @@ namespace Microsoft.OData.ConnectedService.Tests
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task RunInProjectBatchAsync_PreservesBothErrorsWhenGenerationAndBatchEndFailAsync(bool canceled)
+        {
+#pragma warning disable VSTHRD010 // The project-system interfaces are Moq proxies, not UI-thread-bound COM objects.
+            var hierarchy = new Mock<IVsHierarchy>();
+            var buildSystem = hierarchy.As<IVsProjectBuildSystem>();
+            int failure = unchecked((int)0x80004005);
+            buildSystem.Setup(project => project.StartBatchEdit()).Returns(0);
+            buildSystem.Setup(project => project.EndBatchEdit()).Returns(failure);
+            Exception expected = canceled ? (Exception)new OperationCanceledException("Canceled generation") : new InvalidOperationException("Failed generation");
+
+            var actual = await Assert.ThrowsAsync<AggregateException>(() => ODataConnectedServiceHandler.RunInProjectBatchAsync(hierarchy.Object, new TestThreadHelper(), async () =>
+            {
+                await Task.Yield();
+                throw expected;
+            })).ConfigureAwait(true);
+
+            Assert.Equal(2, actual.InnerExceptions.Count);
+            Assert.Same(expected, actual.InnerExceptions[0]);
+            var cleanupError = Assert.IsType<COMException>(actual.InnerExceptions[1]);
+            Assert.Equal(failure, cleanupError.HResult);
+            buildSystem.Verify(project => project.StartBatchEdit(), Times.Once);
+            buildSystem.Verify(project => project.EndBatchEdit(), Times.Once);
+#pragma warning restore VSTHRD010
+        }
+
+        [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public async Task RunInProjectBatchAsync_PropagatesBatchErrorsAsync(bool failStart)

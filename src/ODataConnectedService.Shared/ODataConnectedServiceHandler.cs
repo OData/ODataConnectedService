@@ -135,15 +135,28 @@ namespace Microsoft.OData.ConnectedService
                 return projectBuildSystem;
             }).ConfigureAwait(false);
 
+            Exception generationException = null;
             try
             {
                 await action().ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                generationException = exception;
+                throw;
             }
             finally
             {
                 if (buildSystem != null)
                 {
-                    ErrorHandler.ThrowOnFailure(await threadHelper.RunInUiThreadAsync(buildSystem.EndBatchEdit).ConfigureAwait(false));
+                    try
+                    {
+                        ErrorHandler.ThrowOnFailure(await threadHelper.RunInUiThreadAsync(buildSystem.EndBatchEdit).ConfigureAwait(false));
+                    }
+                    catch (Exception cleanupException) when (generationException != null)
+                    {
+                        throw new AggregateException(generationException, cleanupException);
+                    }
                 }
             }
         }
